@@ -2,6 +2,8 @@
 
 Threat Stream scores endpoint, network and honeypot telemetry for a security operations dashboard. It brings three different log formats into the Unified Cybersecurity Event Schema (UCES), then ranks host and source-IP activity in 60-second windows.
 
+[Open the live Threat Stream demo](https://threat-stream-demo.dewymound128.chatgpt.site/) to explore 11,454 scored windows from synthetic telemetry. The public dashboard works without signing in.
+
 A single sensor often sees only part of an incident. The project combines known indicators, behaviour rules, related events and deviations from a trained baseline so an analyst can see which signals raised a window's score. The college Big Data Analytics project is the starting point for this independent version.
 
 ## Features and stack
