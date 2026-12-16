@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!requirements.txt
+!requirements-web.txt
+!threat_stream/
+!threat_stream/**
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.joblib
+**/*.sqlite*
+**/*.pem
+**/*.key

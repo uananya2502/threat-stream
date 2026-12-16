@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Threat Stream</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="container masthead-inner">
+      <a href="/" class="brand"><span class="brand-icon" aria-hidden="true"></span>Threat Stream</a>
+      <span class="mode" id="mode" hidden></span>
+    </div>
+  </header>
+  <main class="container">
+    <section class="intro">
+      <div>
+        <h1>Threat overview</h1>
+        <p id="coverage">Endpoint, network and honeypot telemetry</p>
+      </div>
+      <button type="button" id="refresh" class="secondary">Refresh data</button>
+    </section>
+
+    <form class="filters" id="filters">
+      <label>From (UTC)<input type="date" name="from"></label>
+      <label>Through (UTC)<input type="date" name="to"></label>
+      <label>Alert level<select name="level">
+        <option value="">All levels</option>
+        <option>Critical</option><option>High</option><option>Medium</option><option>Low</option><option>Normal</option>
+      </select></label>
+      <label class="search">Entity<input type="search" name="entity" placeholder="Search host or IP" maxlength="120"></label>
+      <button type="submit">Apply filters</button>
+      <button type="reset" class="secondary">Reset</button>
+    </form>
+    <p id="status" role="status">Loading scored windows…</p>
+
+    <div id="data" hidden>
+      <section class="metrics" aria-label="Score summary">
+        <article><span>Scored windows</span><strong id="window-count">—</strong><small>60 seconds per window</small></article>
+        <article class="alerts-metric"><span>Alert windows</span><strong id="alert-count">—</strong><small>Medium severity and above</small></article>
+        <article><span>Peak threat score</span><strong id="peak-score">—</strong><small>Out of 100</small></article>
+        <article><span>Observed entities</span><strong id="entity-count">—</strong><small>Hosts and source IPs</small></article>
+      </section>
+
+      <section class="analysis-grid" aria-label="Threat analytics">
+        <article class="panel chart">
+          <div class="panel-heading"><div><h2>Threat timeline</h2><p>Peak scores by detection signal</p></div><span class="unit" id="interval"></span></div>
+          <ul id="score-legend" class="legend"></ul>
+          <div class="plot">
+            <canvas id="scores" aria-label="Timeline for fused threat, rules and IOC, isolation forest, correlation and honeypot scores" role="img"></canvas>
+            <output class="chart-reading" id="scores-reading" hidden></output>
+          </div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><h2>Alert levels</h2><p>Distribution across scored windows</p></div></div>
+          <ul class="levels" id="levels"></ul>
+        </article>
+      </section>
+
+      <section class="analysis-grid" aria-label="Activity and affected entities">
+        <article class="panel chart activity">
+          <div class="panel-heading"><div><h2>Sensor activity</h2><p>Events aggregated over the selected period</p></div></div>
+          <ul id="activity-legend" class="legend"></ul>
+          <div class="plot">
+            <canvas id="activity" aria-label="Timeline of network events and endpoint process starts" role="img"></canvas>
+            <output class="chart-reading" id="activity-reading" hidden></output>
+          </div>
+        </article>
+        <article class="panel">
+          <div class="panel-heading"><div><h2>Highest scoring entities</h2><p>Select a host or IP to inspect its windows</p></div></div>
+          <ul class="entities" id="entities"></ul>
+        </article>
+      </section>
+
+      <section class="panel table-panel">
+        <div class="panel-heading"><div><h2>Scored windows</h2><p>Up to 30 windows ranked by threat score</p></div></div>
+        <div class="table-scroll" role="region" aria-label="Scored windows" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Window (UTC)</th><th scope="col">Entity</th><th scope="col">Level</th>
+              <th scope="col">Threat score</th><th scope="col">Evidence</th></tr></thead>
+            <tbody id="windows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Local telemetry, scores, checkpoints and trained models
+.local/
+.migration-backup/
+*.joblib
+*.sqlite
+*.sqlite-*
+*.db
+checkpoints/
+spark-warehouse/
+derby.log
+
+# Python, editor and OS state
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Local credentials and deployment overrides
+.env
+.env.*
+*.key
+*.pem
+*credentials*.json
+*service-account*.json
+.gcloud/
