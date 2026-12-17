@@ -214,6 +214,16 @@ class RuleEngine:
         source = self._source(event)
         event_type = self._event_type(event)
 
+        if source == "endpoint":
+            macos_verdicts = {
+                "macos_gatekeeper_block": ("MACOS_GATEKEEPER_BLOCK", "high", "Gatekeeper blocked an assessment or launch"),
+                "macos_malware_detected": ("MACOS_MALWARE_DETECTED", "critical", "XProtect reported a malware verdict"),
+                "macos_authentication_failed": ("MACOS_AUTHENTICATION_FAILED", "low", "macOS recorded a failed authentication"),
+            }
+            if verdict := macos_verdicts.get(event_type):
+                rule_id, severity, description = verdict
+                alerts.append(self._alert(rule_id, severity, description, {"process": event.get("process")}, event))
+
         # 1. Honeypot and endpoint command detection
         command = str(event.get("command") or "").strip()
 

@@ -29,6 +29,11 @@ def fetch_overview(db, args):
             abort(400, description="Entity filter is limited to 120 characters")
         conditions.append("instr(lower(entity), lower(?)) > 0")
         parameters.append(entity)
+    if host := args.get("host"):
+        if len(host) > 120:
+            abort(400, description="Computer filter is limited to 120 characters")
+        conditions.append("entity_type = 'host' AND entity = ?")
+        parameters.append(host)
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
 
     mode = db.execute("SELECT value FROM state WHERE key = 'mode'").fetchone()[0]
@@ -66,7 +71,24 @@ def fetch_overview(db, args):
         "corr_100, honeypot_100 FROM scores" + where
         + " ORDER BY threat_score DESC, window_start DESC, entity LIMIT 30", parameters
     )
+    recent = []
+    pending_hosts = set()
+    if mode == "stream":
+        device_events = "json_extract(payload, '$.event_type') = 'device_flow'"
+        host_field = "json_extract(payload, '$.host')"
+        pending_hosts = {row[0] for row in db.execute(f"SELECT DISTINCT {host_field} FROM pending WHERE {device_events}")}
+        condition = f" AND {host_field} = ?" if host else ""
+        recent = [dict(row) for row in db.execute(
+            f"SELECT event_time, {host_field} AS host, "
+            "json_extract(payload, '$.process') AS app, json_extract(payload, '$.protocol') AS protocol, "
+            "json_extract(payload, '$.dst_ip') AS remote_ip, json_extract(payload, '$.dst_port') AS remote_port, "
+            "json_extract(payload, '$.bytes_in') AS bytes_in, json_extract(payload, '$.bytes_out') AS bytes_out "
+            f"FROM pending WHERE {device_events}{condition} ORDER BY event_time DESC, event_id DESC LIMIT 30",
+            (host,) if host else (),
+        )]
+    scored_hosts = {row[0] for row in db.execute("SELECT DISTINCT entity FROM scores WHERE entity_type = 'host'")}
     return {
+        "hosts": sorted(scored_hosts | pending_hosts), "recent_connections": recent,
         "mode": mode, "available": {"first": available[0], "last": available[1]},
         "totals": totals, "levels": {name: levels.get(name, 0) for name in LEVELS}, "bucket_seconds": step,
         "series": [dict(row) for row in timeseries], "entities": [dict(row) for row in entities],

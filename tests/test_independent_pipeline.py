@@ -43,6 +43,28 @@ class IndependentPipelineTests(unittest.TestCase):
             self.assertEqual(client.get("/api/overview?from=bad-date").status_code, 400)
             self.assertEqual(client.get("/api/overview?entity=%27+OR+1%3D1").get_json()["totals"]["windows"], 0)
 
+    def test_macos_windows_have_per_computer_evidence(self):
+        timestamp = "2026-12-01T09:00:01Z"
+        records = [
+            {"source": "endpoint", "host": "Mac-1", "event_time": timestamp,
+             "event_type": "macos_malware_detected", "process": "XProtect"},
+            {"source": "endpoint", "host": "Mac-10", "event_time": timestamp,
+             "event_type": "macos_gatekeeper_block", "process": "syspolicyd"},
+        ]
+        with TemporaryDirectory() as directory:
+            db = Path(directory) / "macos.sqlite"
+            rows = output_rows(score(records, self.bundle, self.detector))
+            replace_scores(db, rows, "replay")
+            client = create_app(db).test_client()
+            filtered = client.get("/api/overview?host=Mac-1").get_json()
+            self.assertEqual(filtered["hosts"], ["Mac-1", "Mac-10"])
+            self.assertEqual(len(filtered["windows"]), 1)
+            window = filtered["windows"][0]
+            self.assertEqual(window["entity"], "Mac-1")
+            self.assertEqual(window["alert_level"], "Critical")
+            self.assertEqual(window["anomaly_100"], 0)
+            self.assertIn("XProtect", window["driver"])
+
     def test_restart_and_repeated_microbatch_preserve_windows(self):
         with TemporaryDirectory() as directory:
             db = Path(directory) / "stream.sqlite"

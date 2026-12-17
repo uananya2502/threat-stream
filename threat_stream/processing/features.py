@@ -57,12 +57,16 @@ def network_features(e, common_ports):
     n = e.where((F.col("source") == "network") & F.col("src_ip").isNotNull())
     t, dst = F.col("event_type"), F.col("dst_ip")
     aggs = [F.count(F.lit(1)).alias("n_events"),
-            *[count_if(t == k).alias(f"n_{k}") for k in ("flow", "dns", "tls", "http", "quic", "anomaly")],
+            count_if(t.isin("flow", "device_flow")).alias("n_flow"),
+            *[count_if(t == k).alias(f"n_{k}") for k in ("dns", "tls", "http", "quic", "anomaly")],
             distinct(dst).alias("distinct_dst_ip"), distinct("dst_port").alias("distinct_dst_port"),
             distinct("domain").alias("distinct_domains"), distinct(F.when(is_internal(dst), dst)).alias("distinct_internal_dst"),
             count_if(F.col("dst_port").isNotNull() & ~F.col("dst_port").isin(*common_ports)).alias("uncommon_port_events"),
             *[F.coalesce(F.sum(c), F.lit(0)).alias(c) for c in ("bytes_out", "bytes_in", "packets_out", "packets_in")]]
-    return windowed(n, "src_ip", "ip", aggs, U.NET_BASE)
+    observed = t == "device_flow"
+    standard = windowed(n.where(~observed), "src_ip", "ip", aggs, U.NET_BASE)
+    devices = windowed(n.where(observed & F.col("host").isNotNull()), "host", "host", aggs, U.NET_BASE)
+    return standard.unionByName(devices)
 
 
 def endpoint_features(e):

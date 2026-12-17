@@ -1,0 +1,68 @@
+name: threat-stream-local
+
+x-app: &app
+  image: threat-stream-local:dev
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile.local
+  volumes:
+    - stream-data:/data
+  restart: unless-stopped
+
+services:
+  kafka:
+    extends:
+      file: deploy/compose.yaml
+      service: kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+  topics:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in endpoint-events network-events cowrie-events; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
+            --partitions 1 --replication-factor 1 --topic "$$topic"
+        done
+
+  spark:
+    <<: *app
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+    environment:
+      SPARK_SUBMIT_OPTS: "-Duser.home=/data"
+      PYSPARK_SUBMIT_ARGS: "--conf spark.jars.ivy=/data/.ivy2 --repositories https://repo.maven.apache.org/maven2 pyspark-shell"
+    command: ["python", "-m", "threat_stream", "stream", "--broker", "kafka:29092",
+      "--model", "/opt/threat-stream/model.joblib", "--database", "/data/scores.sqlite",
+      "--checkpoint", "/data/checkpoint", "--idle-seconds", "30"]
+
+  dashboard:
+    <<: *app
+    depends_on:
+      spark:
+        condition: service_started
+    environment:
+      THREAT_STREAM_DB: /data/scores.sqlite
+    command: ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "threat_stream.web.app:create_app()"]
+    ports:
+      - "127.0.0.1:8000:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/healthz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      start_period: 60s
+      retries: 8
+
+volumes:
+  kafka-data:
+  stream-data:

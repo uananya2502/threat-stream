@@ -1,0 +1,22 @@
+FROM python:3.13-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/data
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-17-jre-headless \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements-web.txt requirements-stream.txt requirements-sensor.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-stream.txt
+
+COPY threat_stream ./threat_stream
+RUN python -m threat_stream demo --export --output /tmp/threat-stream-seed \
+    && groupadd --gid 65532 threatstream \
+    && useradd --uid 65532 --gid 65532 --home-dir /data --shell /usr/sbin/nologin threatstream \
+    && mkdir -p /opt/threat-stream /data \
+    && mv /tmp/threat-stream-seed/model.joblib /opt/threat-stream/model.joblib \
+    && rm -rf /tmp/threat-stream-seed \
+    && chown 65532:65532 /data
+
+USER threatstream

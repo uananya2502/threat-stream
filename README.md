@@ -4,6 +4,8 @@ Threat Stream scores endpoint, network and honeypot telemetry for a security ope
 
 [Open the live Threat Stream demo](https://threat-stream-demo.dewymound128.chatgpt.site/) to explore 11,454 scored windows from synthetic telemetry. The public dashboard works without signing in.
 
+**Run it on your own computer.** Follow the [macOS and Windows quickstart](docs/QUICKSTART.md) to launch Kafka, Spark, and your private dashboard with Docker Compose. The host sensor tracks local connection metadata under your device name.
+
 A single sensor often sees only part of an incident. The project combines known indicators, behaviour rules, related events and deviations from a trained baseline so an analyst can see which signals raised a window's score. The college Big Data Analytics project is the starting point for this independent version.
 
 ## Features and stack
@@ -52,7 +54,7 @@ Raw telemetry remains on the operator's machine. A cloud demo image generates it
 | `deploy/`, `Dockerfile` | Loopback Kafka and Cloud Run deployment |
 | `docs/` | Original project audit and migration instructions |
 
-## Run the demo
+## Run the native Python demo
 
 Use Python 3.13 (tested) and a terminal in the project root. For Windows PowerShell, activate a virtual environment with `.venv\Scripts\Activate.ps1`.
 
@@ -133,6 +135,52 @@ For large historical backfills with interleaved dates across topics, use batch n
 
 **Ctrl+C** stops a foreground worker. Check its output for accepted events and completed window counts. Restart with the same database and checkpoint. Run `docker compose -f deploy/compose.yaml down` to stop the broker and retain its data volume. Keep the Kafka volume, Spark checkpoint and SQLite file together when resuming a stream.
 
+### Monitor Macs and view each computer
+
+Start Kafka, create the three topics, and generate the demo model as above. Use a fresh checkpoint and database for live collection to keep demo offsets and scores separate. Run these in separate terminals with the virtual environment activated.
+
+```sh
+python -m threat_stream stream --model .local/demo/model.joblib \
+  --checkpoint .local/macos-checkpoint --database .local/macos.sqlite --idle-seconds 30
+```
+
+```sh
+python -m threat_stream collect-macos --host my-mac
+```
+
+```sh
+python -m threat_stream serve --database .local/macos.sqlite
+```
+
+Open [the local dashboard](http://127.0.0.1:8000/) and select a device under **Computer**. The list includes devices as scored windows arrive, and the stream dashboard refreshes every 10 seconds. Use a unique host label for each Mac. The collector watches selected Gatekeeper blocks, XProtect malware verdicts, and failed SSH or sudo authentication messages available in macOS Unified Log. It sends the category, process, device label, and timestamp without forwarding the log message. Availability varies by macOS version and log permissions. Mac verdicts use detection rules. The Windows process model remains calibrated for its original input.
+
+For live collection from several Macs, point each collector at an authorized, privately reachable Kafka TLS listener. Run the scoring worker on the machine that can reach the same broker and topics. The supplied Compose listener is for same-machine use. Configure a TLS listener with client authentication separately for remote devices, leaving any plaintext listener on loopback.
+
+```sh
+python -m threat_stream collect-macos --host laptop-02 --broker kafka.example.internal:9093 \
+  --tls-ca /path/to/ca.pem --tls-cert /path/to/device.pem --tls-key /path/to/device.key
+```
+
+Windows endpoint logs retain their existing Winlogbeat format and use the log's computer name for the same **Computer** filter.
+
+### Download a Mac network sensor
+
+Build a [standalone macOS sensor package](deploy/macos-sensor/README.md) for each Mac you own or are authorized to monitor. Follow the package README to install its Kafka client and give the device a unique label. The package contains only the collectors and their Kafka dependency.
+
+```sh
+python -m tools.build_macos_sensor
+```
+
+On the Mac running the local demo, start network collection with the same label as the security collector.
+
+```sh
+python -m threat_stream collect-macos-network --host my-mac
+```
+
+The sensor observes external TCP and UDP sockets visible at each sample and sends remote IPs and ports, app names when available, and byte counts. The local dashboard's **Computer** filter scopes both scored windows and recent device connections. The socket samples contribute known-indicator matches and activity counts. The Suricata anomaly baseline continues to score its original event format. Short-lived sockets can fall between samples. Packet contents and raw macOS security messages stay on the monitored device.
+
+For a separate Mac, use the packaged sensor with an operator-provided private Kafka address and a client certificate. The existing loopback-only Compose broker is suitable for running the sensor and pipeline on the same Mac.
+
 ### Configuration
 
 | Setting | Effect |
@@ -154,7 +202,7 @@ The bundled ThreatFox CSV was fetched on **20 September 2026**. Use refreshed in
 | `GET /healthz` | HTTP 200 when SQLite results can be opened, or 503 while results are unavailable |
 | `GET /api/overview` | Scored-window totals, severity distribution, time-series, leading entities and up to 30 rows, ordered by threat score |
 
-The overview accepts `from` and `to` as inclusive UTC dates (YYYY-MM-DD), `level` as a displayed alert level and `entity` as a case-insensitive substring. Invalid filters return 400. API results include entity and feature names, so restrict real-results access to the authorized operator.
+The overview accepts `from` and `to` as inclusive UTC dates (YYYY-MM-DD), `level` as a displayed alert level `entity` as a case-insensitive substring, and `host` as an exact endpoint computer label. Invalid filters return 400. API results include entity and feature names, so restrict real-results access to the authorized operator.
 
 ## Deploy and monitor
 

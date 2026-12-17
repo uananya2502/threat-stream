@@ -11,49 +11,67 @@ from threat_stream.ingestion.records import TOPICS, UCES_FIELDS
 
 # Only the fields UCES needs; everything else stays available in `raw`.
 ENDPOINT_JSON = """`@timestamp` STRING, host STRUCT<name: STRING>, event STRUCT<outcome: STRING>,
-    winlog STRUCT<record_id: STRING, computer_name: STRING, event_id: STRING, event_data: MAP<STRING, STRING>>"""
-NETWORK_JSON = """timestamp STRING, event_type STRING, flow_id STRING, tx_id STRING, host STRUCT<name: STRING>,
+    winlog STRUCT<record_id: STRING, computer_name: STRING, event_id: STRING, event_data: MAP<STRING, STRING>>,
+    macos STRUCT<host: STRING, timestamp: STRING, process: STRING, category: STRING, record_id: STRING>"""
+DEVICE_SOCKET = ("STRUCT<timestamp: STRING, host: STRING, process: STRING, protocol: STRING, src_ip: STRING, "
+                 "src_port: INT, dst_ip: STRING, dst_port: INT, bytes_out: BIGINT, bytes_in: BIGINT>")
+NETWORK_JSON = f"""timestamp STRING, event_type STRING, flow_id STRING, tx_id STRING, host STRUCT<name: STRING>,
     log STRUCT<offset: STRING, file: STRUCT<fingerprint: STRING>>,
     src_ip STRING, src_port INT, dest_ip STRING, dest_port INT, proto STRING, app_proto STRING,
     flow STRUCT<bytes_toserver: BIGINT, bytes_toclient: BIGINT, pkts_toserver: BIGINT, pkts_toclient: BIGINT>,
     dns STRUCT<queries: ARRAY<STRUCT<rrname: STRING>>>, tls STRUCT<sni: STRING>, http STRUCT<hostname: STRING>,
-    alert STRUCT<signature: STRING, severity: INT>, anomaly STRUCT<event: STRING>"""
+    alert STRUCT<signature: STRING, severity: INT>, anomaly STRUCT<event: STRING>,
+    macos_network {DEVICE_SOCKET}, device_network {DEVICE_SOCKET}"""
 HONEYPOT_JSON = """timestamp STRING, eventid STRING, session STRING, sensor STRING, message STRING,
     src_ip STRING, src_port INT, dst_ip STRING, dst_port INT, protocol STRING, username STRING, input STRING"""
 
 
-def endpoint(j):  # Winlogbeat: Security 4688 process created / 4689 process exited
-    w, d = j["winlog"], j["winlog"]["event_data"]
+def endpoint(j):
+    w, d, mac = j["winlog"], j["winlog"]["event_data"], j["macos"]
+    windows_type = (F.when(w["event_id"] == "4688", "process_start")
+                    .when(w["event_id"] == "4689", "process_end")
+                    .otherwise(F.concat(F.lit("windows_"), w["event_id"])))
     return [
-        F.concat_ws("|", w["computer_name"], w["record_id"]).alias("key"),
-        F.try_to_timestamp(j["@timestamp"]).alias("event_time"),
-        F.coalesce(w["computer_name"], j["host"]["name"]).alias("host"),
-        F.when(w["event_id"] == "4688", "process_start").when(w["event_id"] == "4689", "process_end")
-         .otherwise(F.concat(F.lit("windows_"), w["event_id"])).alias("event_type"),
-        j["event"]["outcome"].alias("outcome"),
+        F.when(mac.isNotNull(), F.concat_ws("|", F.lit("macos"), mac["host"], mac["timestamp"],
+                                           mac["process"], mac["category"], mac["record_id"]))
+         .otherwise(F.concat_ws("|", w["computer_name"], w["record_id"])).alias("key"),
+        F.try_to_timestamp(F.coalesce(mac["timestamp"], j["@timestamp"])).alias("event_time"),
+        F.coalesce(mac["host"], w["computer_name"], j["host"]["name"]).alias("host"),
+        F.when(mac["category"].isin("gatekeeper_block", "malware_detected", "authentication_failed"),
+               F.concat(F.lit("macos_"), mac["category"])).otherwise(windows_type).alias("event_type"),
+        F.when(mac["category"] == "authentication_failed", "failure").otherwise(j["event"]["outcome"]).alias("outcome"),
         F.nullif(d["SubjectUserName"], F.lit("-")).alias("user"),
-        F.coalesce(d["NewProcessName"], d["ProcessName"]).alias("process"),
+        F.coalesce(mac["process"], d["NewProcessName"], d["ProcessName"]).alias("process"),
         d["ParentProcessName"].alias("parent_process"),
         d["CommandLine"].alias("command_line"),
     ]
 
 
-def network(j):  # Suricata eve.json via Filebeat
+def network(j):  # Suricata EVE or metadata from an enrolled device.
+    device = F.coalesce(j["device_network"], j["macos_network"])
+    observed = device["host"].isNotNull() & (F.length(device["host"]) > 0)
     return [
-        # Filebeat's file fingerprint + line offset: a re-send repeats them, two distinct lines never share them
-        # (Suricata can log two QUIC events for one flow in the same microsecond).
-        F.concat_ws("|", j["host"]["name"], j["log"]["file"]["fingerprint"], j["log"]["offset"],
-                    j["flow_id"], j["event_type"], j["tx_id"], j["timestamp"]).alias("key"),
-        F.try_to_timestamp(j["timestamp"]).alias("event_time"),  # "+0530" offset -> UTC
-        j["host"]["name"].alias("host"),
-        F.when(j["event_type"] != "stats", j["event_type"]).alias("event_type"),  # stats = Suricata telemetry, not traffic
-        j["src_ip"].alias("src_ip"), j["src_port"].alias("src_port"),
-        j["dest_ip"].alias("dst_ip"), j["dest_port"].alias("dst_port"),
-        F.lower(F.coalesce(F.nullif(j["app_proto"], F.lit("failed")), j["proto"])).alias("protocol"),
+        # Filebeat's fingerprint and offset distinguish separate lines in one flow.
+        F.when(observed, F.concat_ws("|", F.when(j["device_network"].isNotNull(), "device_network").otherwise("macos_network"),
+                                     device["host"], device["timestamp"],
+                                     device["process"], device["protocol"], device["src_ip"], device["src_port"],
+                                     device["dst_ip"], device["dst_port"]))
+         .otherwise(F.concat_ws("|", j["host"]["name"], j["log"]["file"]["fingerprint"], j["log"]["offset"],
+                                j["flow_id"], j["event_type"], j["tx_id"], j["timestamp"])).alias("key"),
+        F.try_to_timestamp(F.coalesce(device["timestamp"], j["timestamp"])).alias("event_time"),
+        F.coalesce(device["host"], j["host"]["name"]).alias("host"),
+        F.when(observed, "device_flow").when(j["event_type"] != "stats", j["event_type"]).alias("event_type"),
+        F.coalesce(device["src_ip"], j["src_ip"]).alias("src_ip"),
+        F.coalesce(device["src_port"], j["src_port"]).alias("src_port"),
+        F.coalesce(device["dst_ip"], j["dest_ip"]).alias("dst_ip"),
+        F.coalesce(device["dst_port"], j["dest_port"]).alias("dst_port"),
+        F.lower(F.coalesce(device["protocol"], F.nullif(j["app_proto"], F.lit("failed")), j["proto"])).alias("protocol"),
+        device["process"].alias("process"),
         F.coalesce(F.try_element_at(j["dns"]["queries"], F.lit(1))["rrname"], j["tls"]["sni"], j["http"]["hostname"]).alias("domain"),
         F.coalesce(j["alert"]["signature"], j["anomaly"]["event"]).alias("signature"),
         j["alert"]["severity"].alias("severity"),
-        j["flow"]["bytes_toserver"].alias("bytes_out"), j["flow"]["bytes_toclient"].alias("bytes_in"),
+        F.coalesce(device["bytes_out"], j["flow"]["bytes_toserver"]).alias("bytes_out"),
+        F.coalesce(device["bytes_in"], j["flow"]["bytes_toclient"]).alias("bytes_in"),
         j["flow"]["pkts_toserver"].alias("packets_out"), j["flow"]["pkts_toclient"].alias("packets_in"),
     ]
 

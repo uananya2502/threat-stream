@@ -15,12 +15,15 @@ def score(records: list[dict], bundle: dict, detector: DetectionPipeline):
     window = bundle["window"]
     observations = []
     for event, alert in detector.evaluate(records):
-        entity = event["host"] if event["source"] == "endpoint" else event["source_ip"]
+        use_host = event["source"] == "endpoint" or event["event_type"] == "device_flow"
+        entity = event["host"] if use_host else event["source_ip"]
         if entity and alert["timestamp"]:
             signal = "corr_100" if alert["alert_type"] == "correlation" else "rule_100"
-            observations.append((entity, alert["timestamp"], signal, SEVERITY_SCORE[alert["severity"]]))
+            device_reason = alert["description"] if (alert["rule_id"].startswith("MACOS_")
+                                                     or event["event_type"] == "device_flow") else None
+            observations.append((entity, alert["timestamp"], signal, SEVERITY_SCORE[alert["severity"]], device_reason))
 
-    signals = pd.DataFrame(observations, columns=["entity", "window_start", "signal", "score"])
+    signals = pd.DataFrame(observations, columns=["entity", "window_start", "signal", "score", "device_reason"])
     signals["window_start"] = pd.to_datetime(
         signals["window_start"], utc=True, errors="coerce", format="ISO8601"
     ).dt.floor(window)
@@ -32,10 +35,19 @@ def score(records: list[dict], bundle: dict, detector: DetectionPipeline):
                 columns={"score": name}
             )
 
-    return model.score_events(
+    result = model.score_events(
         model.events_from_records(records), bundle, rule=scores.get("rule_100"),
         corr=scores.get("corr_100"), window=window,
     )
+
+    reasons = signals.dropna(subset=["device_reason", "window_start"])
+    if reasons.empty:
+        return result
+    keys = ["entity", "window_start"]
+    reasons = reasons.sort_values("score", ascending=False, kind="stable").drop_duplicates(keys)
+    result = result.merge(reasons[keys + ["device_reason"]], on=keys, how="left")
+    result["driver"] = result["device_reason"].combine_first(result["driver"])
+    return result.drop(columns=["device_reason"])
 
 
 def output_rows(frame):

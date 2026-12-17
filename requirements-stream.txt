@@ -1,2 +1,2 @@
 pyspark==4.1.1
-kafka-python==3.0.13
+-r requirements-sensor.txt

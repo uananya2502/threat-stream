@@ -185,6 +185,20 @@ def main():
     command.add_argument("--broker", default=DEFAULT_BROKER)
     command.set_defaults(run=send_file)
 
+    from .ingestion.macos import collect
+    from .ingestion.macos_agent import add_transport_arguments
+    from .ingestion.macos_network import collect_network
+
+    command = commands.add_parser("collect-macos", help="Send selected macOS Unified Log verdicts to Kafka")
+    add_transport_arguments(command)
+    command.set_defaults(run=collect)
+
+    command = commands.add_parser("collect-network", aliases=["collect-macos-network"],
+                                  help="Send Mac or Windows connection metadata to Kafka")
+    add_transport_arguments(command)
+    command.add_argument("--sample-seconds", type=positive_int, default=5)
+    command.set_defaults(run=collect_network)
+
     command = commands.add_parser("stream", help="Stream raw Kafka topics through Spark and score UCES windows")
     command.add_argument("--model", type=Path, required=True)
     command.add_argument("--broker", default=DEFAULT_BROKER)

@@ -2,6 +2,8 @@
 
 const element = id => document.getElementById(id);
 const filters = element("filters");
+let activeFilters = new URLSearchParams(new FormData(filters));
+let liveStream = false;
 const number = new Intl.NumberFormat("en", {maximumFractionDigits: 1});
 const date = new Intl.DateTimeFormat("en-GB", {month: "short", day: "numeric", timeZone: "UTC"});
 const clock = new Intl.DateTimeFormat("en-GB", {hour: "2-digit", minute: "2-digit", timeZone: "UTC"});
@@ -142,7 +144,28 @@ const drawScores = chart("scores", scores, 100);
 const drawActivity = chart("activity", activity);
 
 function renderOverview(overview) {
+  const connections = overview.recent_connections || [];
+  element("connection-panel").hidden = connections.length === 0;
+  element("connection-rows").replaceChildren(...connections.map(entry => {
+    const row = node("tr");
+    const remote = entry.remote_ip.includes(":") ? "[" + entry.remote_ip + "]" : entry.remote_ip;
+    row.append(
+      node("td", entry.event_time.slice(11, 19)), node("td", entry.host),
+      node("td", entry.app || "—"), node("td", remote + ":" + entry.remote_port),
+      node("td", entry.protocol.toUpperCase()), node("td", entry.bytes_in == null ? "—" : number.format(entry.bytes_in)),
+      node("td", entry.bytes_out == null ? "—" : number.format(entry.bytes_out)),
+    );
+    return row;
+  }));
   const totals = overview.totals;
+  liveStream = overview.mode === "stream";
+  const computer = filters.elements.host;
+  const selected = computer.value;
+  const hosts = overview.hosts || [];
+  if (hosts.join("\n") !== Array.from(computer.options).slice(1).map(option => option.value).join("\n")) {
+    computer.replaceChildren(new Option("All computers", ""), ...hosts.map(host => new Option(host, host)));
+    computer.value = hosts.includes(selected) ? selected : "";
+  }
   const mode = element("mode");
   mode.textContent = {demo: "Synthetic demo", replay: "Replay results", stream: "Live stream"}[overview.mode];
   mode.hidden = false;
@@ -176,8 +199,9 @@ function renderOverview(overview) {
     button.title = entry.entity;
     button.append(node("span", entry.entity), node("strong", number.format(entry.peak)));
     button.addEventListener("click", () => {
+      filters.elements.host.value = "";
       filters.elements.entity.value = entry.entity;
-      load();
+      applyFilters();
     });
     row.append(button);
     return row;
@@ -214,14 +238,23 @@ function renderOverview(overview) {
   drawActivity(overview.series);
 }
 
+async function getOverview(query, signal) {
+  if (document.body.dataset.source === "snapshot") {
+    const {loadDemoOverview} = await import("./demo-overview.mjs");
+    return loadDemoOverview(query, signal);
+  }
+
+  const response = await fetch("/api/overview?" + query, {signal});
+  const overview = await response.json();
+  if (!response.ok) throw new Error(overview.error);
+  return overview;
+}
+
 async function load() {
   currentRequest?.abort();
   currentRequest = new AbortController();
   try {
-    const params = new URLSearchParams(new FormData(filters));
-    const response = await fetch("/api/overview?" + params, {signal: currentRequest.signal});
-    const overview = await response.json();
-    if (!response.ok) throw new Error(overview.error);
+    const overview = await getOverview(activeFilters, currentRequest.signal);
     renderOverview(overview);
     element("status").textContent = "";
   } catch (error) {
@@ -232,10 +265,22 @@ async function load() {
   }
 }
 
+function applyFilters() {
+  activeFilters = new URLSearchParams(new FormData(filters));
+  load();
+}
+
 filters.addEventListener("submit", event => {
   event.preventDefault();
-  load();
+  applyFilters();
 });
-filters.addEventListener("reset", () => setTimeout(load, 0));
-element("refresh").addEventListener("click", load);
+filters.elements.host.addEventListener("change", () => {
+  filters.elements.entity.value = "";
+  applyFilters();
+});
+filters.addEventListener("reset", () => setTimeout(applyFilters, 0));
+element("refresh")?.addEventListener("click", applyFilters);
+setInterval(() => {
+  if (liveStream && !document.hidden) load();
+}, 10000);
 load();

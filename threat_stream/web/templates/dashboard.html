@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Threat Stream</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
-  <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+  <link rel="stylesheet" href="{{ './static/dashboard.css' if snapshot else url_for('static', filename='dashboard.css') }}">
+  <script src="{{ './static/dashboard.js' if snapshot else url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
-<body>
+<body{% if snapshot %} data-source="snapshot"{% endif %}>
   <header class="masthead">
     <div class="container masthead-inner">
-      <a href="/" class="brand"><span class="brand-icon" aria-hidden="true"></span>Threat Stream</a>
+      <a href="{{ './' if snapshot else '/' }}" class="brand"><span class="brand-icon" aria-hidden="true"></span>Threat Stream</a>
       <span class="mode" id="mode" hidden></span>
     </div>
   </header>
@@ -20,7 +20,7 @@
         <h1>Threat overview</h1>
         <p id="coverage">Endpoint, network and honeypot telemetry</p>
       </div>
-      <button type="button" id="refresh" class="secondary">Refresh data</button>
+      {% if not snapshot %}<button type="button" id="refresh" class="secondary">Refresh data</button>{% endif %}
     </section>
 
     <form class="filters" id="filters">
@@ -30,6 +30,7 @@
         <option value="">All levels</option>
         <option>Critical</option><option>High</option><option>Medium</option><option>Low</option><option>Normal</option>
       </select></label>
+      <label>Computer<select name="host"><option value="">All computers</option></select></label>
       <label class="search">Entity<input type="search" name="entity" placeholder="Search host or IP" maxlength="120"></label>
       <button type="submit">Apply filters</button>
       <button type="reset" class="secondary">Reset</button>
@@ -72,6 +73,18 @@
           <div class="panel-heading"><div><h2>Highest scoring entities</h2><p>Select a host or IP to inspect its windows</p></div></div>
           <ul class="entities" id="entities"></ul>
         </article>
+      </section>
+
+      <section class="panel table-panel" id="connection-panel" hidden>
+        <div class="panel-heading"><div><h2>Recent device connections</h2><p>Latest TCP and UDP socket samples for the selected computer</p></div></div>
+        <div class="table-scroll" role="region" aria-label="Recent device connections" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Sample (UTC)</th><th scope="col">Computer</th><th scope="col">App</th>
+              <th scope="col">Remote endpoint</th><th scope="col">Protocol</th>
+              <th scope="col">Bytes in</th><th scope="col">Bytes out</th></tr></thead>
+            <tbody id="connection-rows"></tbody>
+          </table>
+        </div>
       </section>
 
       <section class="panel table-panel">

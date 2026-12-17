@@ -376,22 +376,46 @@ def fuse(anomaly: pd.DataFrame, rule: pd.DataFrame | None = None, corr: pd.DataF
 
 def score_events(ev: pd.DataFrame, bundle: dict, rule=None, corr=None, window: str = WINDOW) -> pd.DataFrame:
     """Return one fused score row per entity and UCES window."""
-    net = bundle["network"].score(build_network_features(ev, bundle["common_ports"], window))
-    ep = bundle["endpoint"].score(build_endpoint_features(ev, window))
+    device_flows = ev["event_type"].eq("device_flow")
+    net = build_network_features(ev.loc[~device_flows], bundle.get("common_ports", ()), window)
+    if not net.empty:
+        net = bundle["network"].score(net)
+    # Socket samples use different features from the Suricata training data.
+    # Keep observed device windows available for IOC and endpoint rule scoring.
+    device_windows = (
+        ev.loc[device_flows & ev["host"].notna(), ["host", "event_time"]]
+        .assign(window_start=lambda frame: frame["event_time"].dt.floor(window))
+        .groupby(["host", "window_start"]).size().rename("n_events").reset_index()
+        .rename(columns={"host": "entity"})
+    )
+    device_windows["entity_type"] = "host"
+    device_windows["anomaly_100"] = 0.0
+    # The endpoint baseline models process telemetry. macOS log verdicts contribute rule scores.
+    process_events = ev.loc[~ev["event_type"].fillna("").str.startswith("macos_")]
+    ep = build_endpoint_features(process_events, window)
+    if not ep.empty:
+        ep = bundle["endpoint"].score(ep)
     # pandas 3 lets an empty, untyped frame turn window_start into object dtype; skip empties.
-    both = pd.concat([f for f in (net, ep) if len(f)] or [net], ignore_index=True)
+    keys = ["entity", "window_start"]
+    both = pd.concat([f for f in (net, ep, device_windows) if len(f)] or [net], ignore_index=True)
     if both.empty:   # e.g. honeypot-only batch: still emit the honeypot rows
         both = pd.DataFrame({"entity": pd.Series(dtype=object), "entity_type": pd.Series(dtype=object),
                              "window_start": pd.Series(dtype="datetime64[ns, UTC]"), "anomaly_100": pd.Series(dtype=float),
                              "bucket": pd.Series(dtype=object), "raw_score": pd.Series(dtype=float),
                              "if_100": pd.Series(dtype=float), "guard_100": pd.Series(dtype=float),
                              "driver": pd.Series(dtype=object)})
+    else:
+        for key in ("bucket", "raw_score", "if_100", "guard_100", "driver"):
+            if key not in both:
+                both[key] = None
+        both = both.sort_values("anomaly_100", ascending=False, kind="stable").drop_duplicates(keys)
     fused = fuse(both, rule=rule, corr=corr, honeypot=honeypot_risk(ev, window))
     evidence = both[["entity", "window_start", "bucket", "raw_score", "if_100", "guard_100", "driver"]].drop_duplicates(["entity", "window_start"])
-    activity = pd.concat(
-        [frame[["entity", "window_start", column]] for frame, column in
-         ((net, "n_events"), (ep, "n_start")) if not frame.empty],
+    network_activity = pd.concat(
+        [f[keys + ["n_events"]] for f in (net, device_windows) if not f.empty],
         ignore_index=True,
-    ) if not both.empty else evidence[["entity", "window_start"]]
-    return (fused.merge(evidence, on=["entity", "window_start"], how="left")
-            .merge(activity, on=["entity", "window_start"], how="left"))
+    ).groupby(keys, as_index=False)["n_events"].sum() if not net.empty or not device_windows.empty else evidence[keys]
+    endpoint_activity = ep[keys + ["n_start"]].drop_duplicates(keys)
+    return (fused.merge(evidence, on=keys, how="left")
+            .merge(network_activity, on=keys, how="left")
+            .merge(endpoint_activity, on=keys, how="left"))

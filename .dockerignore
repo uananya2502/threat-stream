@@ -1,5 +1,9 @@
 **
 !Dockerfile
+!deploy/
+!deploy/Dockerfile.local
+!requirements-stream.txt
+!requirements-sensor.txt
 !requirements.txt
 !requirements-web.txt
 !threat_stream/
