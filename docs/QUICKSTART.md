@@ -20,7 +20,7 @@ docker compose up -d --build --wait
 
 The first build downloads Kafka, Java, and PySpark and trains a model on synthetic data. Spark downloads its version-matched Kafka connector on its first start. Run `docker compose logs -f spark` to watch progress. A `Batch` line confirms Spark is polling Kafka.
 
-Open [your local dashboard](http://127.0.0.1:8000/). It waits for scored telemetry until you start a collector.
+Open [your local dashboard](http://127.0.0.1:8000/). Use **Run safe test alert** to send a simulated XProtect verdict through Kafka and Spark. The dashboard waits for the score, then shows a **Critical** alert under **SYNTHETIC-ALERT-TEST**. Allow a few minutes for scoring. This test needs only the Compose stack, and the input is a single synthetic log record sent to local Kafka. Start the collector below to see your own computer's activity.
 
 ## Start the network sensor
 

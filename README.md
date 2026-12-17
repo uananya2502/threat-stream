@@ -4,7 +4,7 @@ Threat Stream scores endpoint, network and honeypot telemetry for a security ope
 
 [Open the live Threat Stream demo](https://threat-stream-demo.dewymound128.chatgpt.site/) to explore 11,454 scored windows from synthetic telemetry. The public dashboard works without signing in.
 
-**Run it on your own computer.** Follow the [macOS and Windows quickstart](docs/QUICKSTART.md) to launch Kafka, Spark, and your private dashboard with Docker Compose. The host sensor tracks local connection metadata under your device name.
+**Run it on your own computer.** Follow the [macOS and Windows quickstart](docs/QUICKSTART.md) to launch Kafka, Spark, and your private dashboard with Docker Compose. Click **Run safe test alert** to verify the pipeline with a synthetic event. The host sensor tracks local connection metadata under your device name.
 
 A single sensor often sees only part of an incident. The project combines known indicators, behaviour rules, related events and deviations from a trained baseline so an analyst can see which signals raised a window's score. The college Big Data Analytics project is the starting point for this independent version.
 

@@ -2,8 +2,10 @@
 
 const element = id => document.getElementById(id);
 const filters = element("filters");
+const safeTestButton = element("safe-test");
 let activeFilters = new URLSearchParams(new FormData(filters));
 let liveStream = false;
+let safeTestRunning = false;
 const number = new Intl.NumberFormat("en", {maximumFractionDigits: 1});
 const date = new Intl.DateTimeFormat("en-GB", {month: "short", day: "numeric", timeZone: "UTC"});
 const clock = new Intl.DateTimeFormat("en-GB", {hour: "2-digit", minute: "2-digit", timeZone: "UTC"});
@@ -159,6 +161,7 @@ function renderOverview(overview) {
   }));
   const totals = overview.totals;
   liveStream = overview.mode === "stream";
+  if (safeTestButton) safeTestButton.disabled = !liveStream || safeTestRunning;
   const computer = filters.elements.host;
   const selected = computer.value;
   const hosts = overview.hosts || [];
@@ -267,9 +270,52 @@ async function load() {
 
 function applyFilters() {
   activeFilters = new URLSearchParams(new FormData(filters));
-  load();
+  return load();
 }
 
+async function runSafeTest() {
+  const status = element("safe-test-status");
+  safeTestRunning = true;
+  safeTestButton.disabled = true;
+  status.textContent = "Sending a synthetic test event…";
+  try {
+    const response = await fetch("/api/safe-test", {
+      method: "POST", headers: {"X-Threat-Stream-Test": "1"},
+    });
+    const test = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(test.error || "Could not start the safe test.");
+    status.textContent = "Test queued. Waiting for Spark to score it. This can take a few minutes.";
+
+    const day = test.window_start.slice(0, 10);
+    const query = new URLSearchParams({host: test.host, from: day, to: day});
+    const deadline = Date.now() + 200000;
+    do {
+      const overview = await getOverview(query);
+      const alert = overview.windows.find(window =>
+        window.window_start === test.window_start && window.alert_level === "Critical");
+      if (alert) {
+        const computer = filters.elements.host;
+        if (!Array.from(computer.options).some(option => option.value === test.host)) {
+          computer.add(new Option(test.host, test.host));
+        }
+        for (const field of ["from", "to", "level", "entity"]) filters.elements[field].value = "";
+        computer.value = test.host;
+        await applyFilters();
+        status.textContent = `Synthetic alert confirmed · ${alert.alert_level} · ${number.format(alert.threat_score)}/100`;
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    } while (Date.now() < deadline);
+    status.textContent = "The test was queued, but no alert has appeared yet. Check the Spark service logs.";
+  } catch (error) {
+    status.textContent = error.message || "Could not verify the safe test.";
+  } finally {
+    safeTestRunning = false;
+    safeTestButton.disabled = !liveStream;
+  }
+}
+
+safeTestButton?.addEventListener("click", runSafeTest);
 filters.addEventListener("submit", event => {
   event.preventDefault();
   applyFilters();

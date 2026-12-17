@@ -29,6 +29,7 @@ body { margin: 0; }
 .mode { font-size: 12px; color: var(--accent); background: #11302f; border: 1px solid #22524e; border-radius: 999px; padding: 6px 10px; white-space: nowrap; }
 main { padding-block: 28px 40px; }
 .intro { display: flex; justify-content: space-between; gap: 1rem; align-items: end; margin-bottom: 23px; }
+.intro-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(29px, 4vw, 43px); letter-spacing: -.043em; font-weight: 720; line-height: 1.14; }
 .intro p { margin-top: 6px; color: var(--muted); font-size: 14px; }
@@ -42,9 +43,12 @@ button { cursor: pointer; padding-inline: 13px; background: var(--accent); borde
 button.secondary { background: transparent; border-color: var(--stroke); color: var(--ink); }
 button:hover { filter: brightness(1.13); }
 button.secondary:hover { background: var(--surface-raised); }
+button:disabled { cursor: default; opacity: .6; filter: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #status { font-size: 14px; padding: 15px 0 0; color: var(--muted); }
 #status:empty { padding: 0; }
+#safe-test-status { margin: -9px 0 14px; color: var(--muted); font-size: 14px; }
+#safe-test-status:empty { display: none; }
 .metrics { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .metrics article, .panel { background: var(--surface); border: 1px solid var(--stroke); border-radius: 11px; }
 .metrics article { padding: 16px 18px; display: grid; gap: 5px; }
@@ -107,7 +111,7 @@ td details p { margin-top: 5px; font-size: 12px; }
 }
 @media (max-width: 555px) {
   .container { width: calc(100% - 24px); }
-  .intro { align-items: start; }
+  .intro { align-items: start; flex-wrap: wrap; }
   .intro p { max-width: 210px; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .metrics article, .panel { padding: 12px; }

@@ -1,12 +1,39 @@
-"""Read-only dashboard and API for scored telemetry windows."""
+"""Dashboard and API for scored telemetry windows and local synthetic tests."""
+import json
 import os
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
+from threading import Lock
+from urllib.parse import urlsplit
 
 from flask import Flask, abort, jsonify, render_template, request
 
+from threat_stream.ingestion.records import TOPICS
 from threat_stream.storage import LEVELS, connection
+
+TEST_HOST = "SYNTHETIC-ALERT-TEST"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def publish_safe_test(broker, window_start):
+    from kafka import KafkaProducer
+    from kafka.errors import KafkaError
+
+    payload = {"macos": {
+        "host": TEST_HOST, "timestamp": window_start, "category": "malware_detected",
+        "process": "XProtect (synthetic test)", "record_id": "dashboard-safe-test",
+    }}
+    try:
+        producer = KafkaProducer(bootstrap_servers=broker, acks="all", enable_idempotence=True,
+                                 allow_auto_create_topics=False, max_block_ms=5000,
+                                 bootstrap_timeout_ms=3000)
+        try:
+            producer.send(TOPICS["endpoint"], json.dumps(payload).encode()).get(timeout=5)
+        finally:
+            producer.close(timeout=1)
+    except KafkaError as error:
+        raise ConnectionError("Kafka did not acknowledge the safe test event") from error
 
 
 def fetch_overview(db, args):
@@ -99,10 +126,13 @@ def fetch_overview(db, args):
 def create_app(database=None):
     app = Flask(__name__)
     path = Path(database or os.getenv("THREAT_STREAM_DB", ".local/demo/demo.sqlite"))
+    test_broker = os.getenv("THREAT_STREAM_TEST_BROKER")
+    test_lock = Lock()
+    queued_window = None
 
     @app.get("/")
     def dashboard():
-        return render_template("dashboard.html")
+        return render_template("dashboard.html", safe_test_enabled=bool(test_broker))
 
     @app.get("/healthz")
     def health():
@@ -121,6 +151,43 @@ def create_app(database=None):
                 return jsonify(fetch_overview(db, request.args))
         except sqlite3.Error:
             return {"error": "Results unavailable. Start a demo, replay, or stream first."}, 503
+
+    @app.post("/api/safe-test")
+    def safe_test():
+        nonlocal queued_window
+        if not test_broker:
+            abort(404)
+        if (urlsplit(request.host_url).hostname not in LOOPBACK_HOSTS
+                or request.headers.get("Origin") != request.host_url.rstrip("/")
+                or request.headers.get("X-Threat-Stream-Test") != "1"):
+            return {"error": "Open the local dashboard to run this test."}, 403
+
+        with test_lock:
+            minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+            window_start = minute.isoformat(timespec="seconds").replace("+00:00", "Z")
+            try:
+                with connection(path, readonly=True) as db:
+                    state = dict(db.execute("SELECT key, value FROM state WHERE key IN ('mode', 'closed_before')"))
+                    scored = db.execute("SELECT 1 FROM scores WHERE entity = ? AND window_start = ?",
+                                        (TEST_HOST, window_start)).fetchone()
+            except sqlite3.Error:
+                return {"error": "The live stream is starting. Try again shortly."}, 503
+            if state.get("mode") != "stream":
+                return {"error": "Start the live stream to run a safe test."}, 409
+
+            result = {"host": TEST_HOST, "window_start": window_start}
+            if scored or queued_window == window_start:
+                return result, 202
+            if state.get("closed_before") and minute < datetime.fromisoformat(state["closed_before"]):
+                return {"error": "Spark has closed this minute. Try again after the next UTC minute begins."}, 409
+
+            try:
+                publish_safe_test(test_broker, window_start)
+            except ConnectionError:
+                app.logger.warning("Kafka did not acknowledge a synthetic test event", exc_info=True)
+                return {"error": "Kafka could not queue the test. Check that the local stack is running and try again."}, 503
+            queued_window = window_start
+            return result, 202
 
     @app.errorhandler(400)
     def invalid_request(error):

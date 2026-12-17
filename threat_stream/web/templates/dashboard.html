@@ -20,8 +20,14 @@
         <h1>Threat overview</h1>
         <p id="coverage">Endpoint, network and honeypot telemetry</p>
       </div>
-      {% if not snapshot %}<button type="button" id="refresh" class="secondary">Refresh data</button>{% endif %}
+      {% if not snapshot %}
+      <div class="intro-actions">
+        <button type="button" id="refresh" class="secondary">Refresh data</button>
+        {% if safe_test_enabled %}<button type="button" id="safe-test" disabled>Run safe test alert</button>{% endif %}
+      </div>
+      {% endif %}
     </section>
+    {% if safe_test_enabled and not snapshot %}<p id="safe-test-status" role="status"></p>{% endif %}
 
     <form class="filters" id="filters">
       <label>From (UTC)<input type="date" name="from"></label>
